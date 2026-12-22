@@ -22,15 +22,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
-      # The Windows image no longer has unzip on PATH, and mise-action needs it. Expose only Git's copy.
-      - name: Expose unzip on Windows
+      # The Windows image no longer has unzip, and mise-action runs `unzip <archive> -d <dir>`.
+      - name: Provide unzip on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $unzip = 'C:\Program Files\Git\usr\bin\unzip.exe'
-          if (-not (Test-Path $unzip)) { throw "unzip not found: $unzip" }
           $dir = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'unzip-shim')
-          Set-Content -Path (Join-Path $dir 'unzip.cmd') -Value "@`"$unzip`" %*"
+          Set-Content -Path (Join-Path $dir 'unzip.cmd') -Value '@(if not exist "%~3" mkdir "%~3") && "%SystemRoot%\System32\tar.exe" -xf "%~1" -C "%~3"'
           Add-Content -Path $env:GITHUB_PATH -Value $dir.FullName
       - uses: jdx/mise-action@v4
       - uses: actions/setup-python@v6
