@@ -220,30 +220,35 @@ const stalledPihole = () => {
   };
 };
 
-test("a terminated headless export logs out and publishes nothing", async () => {
-  const pihole = stalledPihole();
-  const dir = mkdtempSync(join(tmpdir(), "pihole-terminated-"));
-  const output = join(dir, "out.csv");
-  try {
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "src/index.tsx",
-        ...["--headless", "--host", pihole.url, "--timezone", "UTC", "--output", output],
-      ],
-      { env: { ...process.env, PIHOLE_PASSWORD: "synthetic" }, stdout: "pipe", stderr: "pipe" },
-    );
-    await pihole.queried;
-    child.kill("SIGTERM");
-    expect(await child.exited).toBe(1);
-    expect(await new Response(child.stderr).text()).toContain("Cancelled");
-    expect(pihole.requests.at(-1)).toBe("DELETE /api/auth");
-    expect(existsSync(output)).toBeFalse();
-  } finally {
-    pihole.stop();
-    rmSync(dir, { recursive: true, force: true });
-  }
-}, 15_000);
+// Windows delivers no SIGTERM: it ends the process, so no program can answer it there.
+test.skipIf(process.platform === "win32")(
+  "a terminated headless export logs out and publishes nothing",
+  async () => {
+    const pihole = stalledPihole();
+    const dir = mkdtempSync(join(tmpdir(), "pihole-terminated-"));
+    const output = join(dir, "out.csv");
+    try {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          "src/index.tsx",
+          ...["--headless", "--host", pihole.url, "--timezone", "UTC", "--output", output],
+        ],
+        { env: { ...process.env, PIHOLE_PASSWORD: "synthetic" }, stdout: "pipe", stderr: "pipe" },
+      );
+      await pihole.queried;
+      child.kill("SIGTERM");
+      expect(await child.exited).toBe(1);
+      expect(await new Response(child.stderr).text()).toContain("Cancelled");
+      expect(pihole.requests.at(-1)).toBe("DELETE /api/auth");
+      expect(existsSync(output)).toBeFalse();
+    } finally {
+      pihole.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  15_000,
+);
 
 test("the worker stops its request when the interface that started it is gone", async () => {
   const pihole = stalledPihole();
