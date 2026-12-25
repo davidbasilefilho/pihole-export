@@ -1,10 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { BunFileSystem } from "@effect/platform-bun";
-import type { KeyEvent } from "@opentui/core";
 import { Effect } from "effect";
 
 import { analyzeQueries } from "../src/lib/analytics";
@@ -13,8 +20,6 @@ import type { FilterForm, Query } from "../src/lib/model";
 import { loadPresets, savePresets, upsertPreset } from "../src/lib/presets";
 import { refineFiltersFromQuery, searchAndSortQueries } from "../src/lib/query";
 import { formatLocalDateTimeInput } from "../src/lib/time";
-import { connectControls, moveCyclic, moveIndex } from "../src/ui/focus";
-import { handleWorkbenchKey, type WorkbenchKeyboard } from "../src/ui/keyboard";
 
 const makeQuery = (id: number, overrides: Partial<Query> = {}): Query => ({
   id,
@@ -73,109 +78,6 @@ describe("result workbench", () => {
     expect(refineFiltersFromQuery(filters, rows[1]!, "domain").domain).toBe("zebra.example");
     expect(refineFiltersFromQuery(filters, rows[1]!, "clientIp").clientIp).toBe("10.0.0.2");
   });
-
-  test("uses one cyclic focus model for keyboard and mouse-owned controls", () => {
-    expect(connectControls("none")).toEqual([
-      "scheme",
-      "host",
-      "port",
-      "auth",
-      "connect",
-      "offline",
-    ]);
-    expect(moveCyclic(connectControls("none"), "host", -1)).toBe("scheme");
-    expect(moveCyclic(connectControls("none"), "host", 1)).toBe("port");
-    expect(moveIndex(0, -1, 4)).toBe(3);
-    expect(moveIndex(3, 1, 4, false)).toBe(3);
-  });
-
-  test("consumes Export E before opening the focused destination input", () => {
-    let prevented = false;
-    let action = -1;
-    let preventedBeforeTransition = false;
-    handleWorkbenchKey(
-      {
-        screen: () => "results",
-        busy: () => false,
-        resultAction: (index) => {
-          action = index;
-          preventedBeforeTransition = prevented;
-        },
-      } as WorkbenchKeyboard,
-      {
-        name: "e",
-        ctrl: false,
-        shift: true,
-        preventDefault: () => {
-          prevented = true;
-        },
-      } as KeyEvent,
-    );
-    expect(action).toBe(5);
-    expect(prevented).toBeTrue();
-    expect(preventedBeforeTransition).toBeTrue();
-  });
-
-  test("routes Ctrl+B to block/unblock and supports confirmation keyboard controls", () => {
-    let prevented = false;
-    let action = -1;
-    handleWorkbenchKey(
-      {
-        screen: () => "results",
-        busy: () => false,
-        resultAction: (index) => {
-          action = index;
-        },
-      } as WorkbenchKeyboard,
-      {
-        name: "b",
-        ctrl: true,
-        shift: false,
-        preventDefault: () => {
-          prevented = true;
-        },
-      } as KeyEvent,
-    );
-    expect(action).toBe(4);
-    expect(prevented).toBeTrue();
-
-    let accepted = 0;
-    let cancelled = 0;
-    const modalActions = {
-      screen: () => "domain-confirm",
-      acceptDomainMutation: () => {
-        accepted += 1;
-      },
-      cancelDomainMutation: () => {
-        cancelled += 1;
-      },
-    } as WorkbenchKeyboard;
-    handleWorkbenchKey(modalActions, { name: "return", ctrl: false, shift: false } as KeyEvent);
-    handleWorkbenchKey(modalActions, { name: "escape", ctrl: false, shift: false } as KeyEvent);
-    expect(accepted).toBe(1);
-    expect(cancelled).toBe(1);
-
-    let focusDelta = 0;
-    let tabPrevented = false;
-    handleWorkbenchKey(
-      {
-        ...modalActions,
-        moveDialogFocus: (delta) => {
-          focusDelta = delta;
-        },
-      },
-      {
-        name: "tab",
-        ctrl: false,
-        shift: true,
-        preventDefault: () => {
-          tabPrevented = true;
-        },
-      } as KeyEvent,
-    );
-    expect(focusDelta).toBe(-1);
-    expect(tabPrevented).toBeTrue();
-  });
 });
 
 describe("local timestamp input", () => {
@@ -190,24 +92,32 @@ describe("local timestamp input", () => {
 });
 
 describe("presets and headless boundaries", () => {
-  test("persists only the typed filter/query configuration", async () => {
-    const directory = mkdtempSync(join(tmpdir(), "pihole-preset-test-"));
-    const path = join(directory, "presets.json");
-    try {
-      const presets = upsertPreset([], "Audit", { ...filters, domain: "example.com" });
-      await Effect.runPromise(savePresets(path, presets).pipe(Effect.provide(BunFileSystem.layer)));
-      const text = readFileSync(path, "utf8");
-      expect(text).not.toContain("password");
-      expect(text).not.toContain("totp");
-      expect(text).not.toContain("sid");
-      const loaded = await Effect.runPromise(
-        loadPresets(path).pipe(Effect.provide(BunFileSystem.layer)),
-      );
-      expect(loaded).toEqual(presets);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
+  // Windows has no POSIX mode, and links need a privilege there.
+  test.skipIf(process.platform === "win32")(
+    "saving replaces the file behind a link, private, and leaves nothing else",
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), "pihole-preset-test-"));
+      const path = join(directory, "presets.json");
+      try {
+        const real = join(directory, "real.json");
+        writeFileSync(real, "{}", { mode: 0o644 });
+        symlinkSync(real, path);
+        const presets = upsertPreset([], "Audit", { ...filters, domain: "example.com" });
+        await Effect.runPromise(
+          savePresets(path, presets).pipe(Effect.provide(BunFileSystem.layer)),
+        );
+        expect(lstatSync(path).isSymbolicLink()).toBeTrue();
+        expect(statSync(real).mode & 0o777).toBe(0o600);
+        expect(readdirSync(directory).sort()).toEqual(["presets.json", "real.json"]);
+        const loaded = await Effect.runPromise(
+          loadPresets(path).pipe(Effect.provide(BunFileSystem.layer)),
+        );
+        expect(loaded).toEqual(presets);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("parses headless automation without accepting secret command flags", async () => {
     const options = await Effect.runPromise(

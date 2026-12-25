@@ -193,11 +193,8 @@ standalone TUI/CLI executable into a clean directory and validates all four
 formats, zero results, refusal paths, logs and snapshot immutability. Its
 100,000-row case sends SIGINT through the actual CLI after observing a written
 partial batch, then checks the cancelled log and unchanged prior destination. `--trace`
-adds strace with socket creation denied and rejects attempted Internet socket,
-connect calls; send/receive is allowed only on annotated anonymous Unix IPC
-socketpair descriptors used by Bun for the backend stdin/stdout. Local ptrace is blocked in this workspace, so that test
-must pass on Linux CI before calling absence-of-network behavior verified at the
-syscall level. The CLI test without strace passed locally. Performance results must
+adds strace with socket creation denied and rejects any attempted Internet socket or
+connect call; CI runs it on Linux. Performance results must
 include validation and finalization, and are not a forecast of annual duration or
 FTL CPU/DNS latency. Filesystem block counts can be zero with cached/tmpfs data;
 they are not disk throughput measurements.

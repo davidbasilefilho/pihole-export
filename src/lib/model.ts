@@ -54,20 +54,7 @@ export const Session = Schema.Struct({
   validity: Schema.Number,
   message: Schema.NullOr(Schema.String),
 });
-export const AuthResponse = Schema.Struct({
-  session: Session,
-  took: Schema.optional(Schema.Number),
-});
 export type Session = typeof Session.Type;
-
-export const ApiErrorResponse = Schema.Struct({
-  error: Schema.Struct({
-    key: Schema.String,
-    message: Schema.String,
-    hint: Schema.optional(Schema.Unknown),
-  }),
-  took: Schema.optional(Schema.Number),
-});
 
 export const Query = Schema.Struct({
   id: Schema.Number,
@@ -85,32 +72,12 @@ export const Query = Schema.Struct({
 });
 export type Query = typeof Query.Type;
 
-export const QueryResponse = Schema.Struct({
-  queries: Schema.Array(Query),
-  cursor: Schema.NullOr(Schema.Number),
-  recordsTotal: Schema.Number,
-  recordsFiltered: Schema.Number,
-  draw: Schema.Number,
-  earliest_timestamp: Schema.Number,
-  earliest_timestamp_disk: Schema.Number,
-  took: Schema.optional(Schema.Number),
-});
-
-const StringArray = Schema.Array(Schema.String);
-export const SuggestionsResponse = Schema.Struct({
-  suggestions: Schema.Struct({
-    domain: StringArray,
-    client_ip: StringArray,
-    client_name: StringArray,
-    upstream: StringArray,
-    type: StringArray,
-    status: StringArray,
-    reply: StringArray,
-    dnssec: StringArray,
-  }),
-  took: Schema.optional(Schema.Number),
-});
-export type Suggestions = (typeof SuggestionsResponse.Type)["suggestions"];
+export type Suggestions = Readonly<
+  Record<
+    "domain" | "client_ip" | "client_name" | "upstream" | "type" | "status" | "reply" | "dnssec",
+    ReadonlyArray<string>
+  >
+>;
 
 export class ValidationError extends Data.TaggedError("ValidationError")<{
   readonly message: string;
@@ -128,12 +95,3 @@ export class WriteError extends Data.TaggedError("WriteError")<{
 }> {}
 export class PresetError extends Data.TaggedError("PresetError")<{ readonly message: string }> {}
 export class CliError extends Data.TaggedError("CliError")<{ readonly message: string }> {}
-
-export type AppError =
-  | ValidationError
-  | NetworkError
-  | ApiError
-  | DecodeError
-  | WriteError
-  | PresetError
-  | CliError;

@@ -100,29 +100,26 @@ impl Api {
             return serde_json::from_slice(&bytes)
                 .map_err(|_| Error::new("DecodeError", "Invalid API response schema"));
         }
-        let value: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| Error::new("DecodeError", "Invalid API JSON response"))?;
-        if !status.is_success() {
-            return Err(Error {
-                status: Some(status.as_u16()),
-                key: Some(value["error"]["key"].as_str().unwrap_or("api_error").into()),
-                ..Error::new(
-                    "ApiError",
-                    if status.as_u16() == 504 {
-                        "Pi-hole API request timed out (HTTP 504)"
-                    } else if url.path().ends_with("/api/queries") {
-                        "Pi-hole API request failed; see HTTP status"
-                    } else {
-                        value["error"]["message"]
-                            .as_str()
-                            .or(value["session"]["message"].as_str())
-                            .unwrap_or("Pi-hole API request failed")
-                    },
-                )
-            });
-        }
-        serde_json::from_value(value)
-            .map_err(|_| Error::new("DecodeError", "Invalid API response schema"))
+        // A proxy in front of Pi-hole answers errors with HTML; the status still says why.
+        let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        let failed = format!("Pi-hole API request failed (HTTP {})", status.as_u16());
+        Err(Error {
+            status: Some(status.as_u16()),
+            key: Some(value["error"]["key"].as_str().unwrap_or("api_error").into()),
+            ..Error::new(
+                "ApiError",
+                if status.as_u16() == 504 {
+                    "Pi-hole API request timed out (HTTP 504)"
+                } else if url.path().ends_with("/api/queries") {
+                    &failed
+                } else {
+                    value["error"]["message"]
+                        .as_str()
+                        .or(value["session"]["message"].as_str())
+                        .unwrap_or(&failed)
+                },
+            )
+        })
     }
     pub(crate) fn timings(&self) -> (u64, u64) {
         (
@@ -144,7 +141,11 @@ impl Api {
             "password" => {
                 let mut body = json!({"password": auth.secret});
                 if !auth.totp.trim().is_empty() {
-                    body["totp"] = json!(auth.totp.trim());
+                    // FTL reads only a JSON number; it takes a string for the token 0.
+                    let code: u32 = auth.totp.trim().parse().map_err(|_| {
+                        Error::new("ValidationError", "TOTP must contain only digits")
+                    })?;
+                    body["totp"] = json!(code);
                 }
                 (Method::POST, None, Some(body))
             }

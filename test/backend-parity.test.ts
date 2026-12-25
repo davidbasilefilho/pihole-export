@@ -5,9 +5,8 @@ import { join } from "node:path";
 
 import { Effect, Fiber } from "effect";
 
-import { authenticate, fetchQueryPage, fetchSuggestions, logout } from "../src/lib/api";
-import { backend, exportNative } from "../src/lib/backend";
-import { serializeQuery } from "../src/lib/query";
+import { authenticate, fetchAllQueries, fetchSuggestions, logout } from "../src/lib/api";
+import { backendBinary, exportNative } from "../src/lib/backend";
 
 const session = { valid: true, sid: "synthetic-sid", validity: 1800, totp: false, message: null };
 const spec = {
@@ -62,13 +61,24 @@ test("Rust API preserves filters, fractional boundaries, auth ownership and TOTP
       totp: " 123456 ",
     };
     const own = await run(authenticate(url, form));
-    expect(requests[0]!.body).toEqual({ password: form.secret, totp: "123456" });
+    expect(requests[0]!.body).toEqual({ password: form.secret, totp: 123456 });
     expect(own.ownedSession).toBeTrue();
-    const result = await run(fetchQueryPage(own, spec, 2, 42, 3));
-    expect(result.earliest_timestamp_disk).toBe(page.earliest_timestamp_disk);
-    expect(Object.fromEntries(requests[1]!.url.searchParams)).toEqual(
-      Object.fromEntries(serializeQuery(spec, 2, 42, 3)),
-    );
+    expect(await run(fetchAllQueries(own, spec))).toEqual([]);
+    expect(Object.fromEntries(requests[1]!.url.searchParams)).toEqual({
+      from: "1788220800.125",
+      until: "1788224400.875",
+      disk: "true",
+      start: "0",
+      length: "10000",
+      domain: "*.example",
+      client_ip: "192.0.2.*",
+      client_name: "desk é",
+      upstream: "192.0.2.53#53",
+      type: "AAAA",
+      status: "FORWARDED",
+      reply: "IP",
+      dnssec: "INSECURE",
+    });
     expect(requests[1]!.sid).toBe("synthetic-sid");
     await run(logout(own));
     const borrowed = await run(
@@ -106,24 +116,30 @@ test("Rust reports API/decode errors and never follows credential-bearing redire
         );
       if (mode === "redirect")
         return new Response("{}", { status: 302, headers: { Location: "/redirected" } });
+      if (mode === "proxy") return new Response("<html>Bad gateway</html>", { status: 502 });
       if (mode === "json") return new Response("not JSON");
       return Response.json({});
     },
   });
   const connection = { baseUrl: `http://127.0.0.1:${server.port}`, session, ownedSession: false };
   try {
-    await expect(run(fetchQueryPage(connection, spec, 0))).rejects.toMatchObject({
+    await expect(run(fetchAllQueries(connection, spec))).rejects.toMatchObject({
       _tag: "ApiError",
       status: 401,
       key: "unauthorized",
     });
+    mode = "proxy";
+    await expect(run(fetchAllQueries(connection, spec))).rejects.toMatchObject({
+      _tag: "ApiError",
+      message: "Pi-hole API request failed (HTTP 502)",
+    });
     for (mode of ["json", "shape"])
-      await expect(run(fetchQueryPage(connection, spec, 0))).rejects.toMatchObject({
+      await expect(run(fetchAllQueries(connection, spec))).rejects.toMatchObject({
         _tag: "DecodeError",
       });
     await expect(run(fetchSuggestions(connection))).rejects.toMatchObject({ _tag: "DecodeError" });
     mode = "redirect";
-    await expect(run(fetchQueryPage(connection, spec, 0))).rejects.toMatchObject({
+    await expect(run(fetchAllQueries(connection, spec))).rejects.toMatchObject({
       _tag: "ApiError",
       status: 302,
     });
@@ -177,16 +193,75 @@ test("cancellation interrupts the Rust HTTP export without late writes", async (
   }
 });
 
-test("backend terminates after a standalone response with stdin still open", async () => {
-  expect(
-    await run(backend<number>({ op: "time", input: "01/09/2026 00:00:00", timezone: "UTC" })),
-  ).toBe(1788220800);
+const stalledPihole = () => {
+  const requests: string[] = [];
+  const queried = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<Response>();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const { pathname } = new URL(request.url);
+      requests.push(`${request.method} ${pathname}`);
+      if (request.method === "DELETE") return new Response(null, { status: 204 });
+      if (pathname === "/api/auth") return Response.json({ session });
+      queried.resolve();
+      return gate.promise;
+    },
+  });
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    requests,
+    queried: queried.promise,
+    stop: () => {
+      gate.resolve(new Response("{}"));
+      server.stop(true);
+    },
+  };
+};
+
+test("a terminated headless export logs out and publishes nothing", async () => {
+  const pihole = stalledPihole();
+  const dir = mkdtempSync(join(tmpdir(), "pihole-terminated-"));
+  const output = join(dir, "out.csv");
+  try {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "src/index.tsx",
+        ...["--headless", "--host", pihole.url, "--timezone", "UTC", "--output", output],
+      ],
+      { env: { ...process.env, PIHOLE_PASSWORD: "synthetic" }, stdout: "pipe", stderr: "pipe" },
+    );
+    await pihole.queried;
+    child.kill("SIGTERM");
+    expect(await child.exited).toBe(1);
+    expect(await new Response(child.stderr).text()).toContain("Cancelled");
+    expect(pihole.requests.at(-1)).toBe("DELETE /api/auth");
+    expect(existsSync(output)).toBeFalse();
+  } finally {
+    pihole.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("the worker stops its request when the interface that started it is gone", async () => {
+  const pihole = stalledPihole();
+  const child = Bun.spawn([backendBinary()], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  try {
+    const connection = { baseUrl: pihole.url, session, ownedSession: true };
+    child.stdin.write(`${JSON.stringify({ op: "query", connection, spec })}\n`);
+    await child.stdin.flush();
+    await pihole.queried;
+    await child.stdin.end();
+    expect(await new Response(child.stdout).json()).toMatchObject({ error: { _tag: "Cancelled" } });
+  } finally {
+    child.kill();
+    pihole.stop();
+  }
 });
 
 test("direct export reports real waiting, writing and finalizing phases", async () => {
-  const { exportNative } = await import("../src/lib/backend");
-  const { mkdtempSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
   const directory = mkdtempSync(`${tmpdir()}/pihole-progress-`);
   let release!: () => void;
   let requestStarted!: () => void;

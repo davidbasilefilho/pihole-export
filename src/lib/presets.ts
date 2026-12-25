@@ -38,9 +38,14 @@ export const savePresets = (path: string, presets: ReadonlyArray<QueryPreset>) =
       yield* fs
         .makeDirectory(path.slice(0, slash), { recursive: true })
         .pipe(Effect.mapError((error) => new PresetError({ message: String(error) })));
-    yield* fs
-      .writeFileString(path, JSON.stringify(clean, null, 2) + "\n", { mode: 0o600 })
-      .pipe(Effect.mapError((error) => new PresetError({ message: String(error) })));
+    // Replace the file only once the new one is complete; follow a symbolic link to it.
+    const target = yield* fs.realPath(path).pipe(Effect.orElseSucceed(() => path));
+    const staged = `${target}.${process.pid}.tmp`;
+    yield* fs.writeFileString(staged, JSON.stringify(clean, null, 2) + "\n", { mode: 0o600 }).pipe(
+      Effect.andThen(fs.rename(staged, target)),
+      Effect.onError(() => Effect.ignore(fs.remove(staged))),
+      Effect.mapError((error) => new PresetError({ message: String(error) })),
+    );
     return clean.presets;
   });
 
