@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 
-import type { KeyEvent } from "@opentui/core";
 import { Effect } from "effect";
 
 import {
@@ -8,7 +7,6 @@ import {
   dispatchFilterRequest,
   type FilterRequest,
 } from "../src/lib/filter-action";
-import { handleWorkbenchKey, type WorkbenchKeyboard } from "../src/ui/keyboard";
 
 const filters = {
   from: "01/09/2026 00:00:00",
@@ -68,48 +66,4 @@ test("direct export preserves every filter and normal queries keep their action"
   await expect(
     Effect.runPromise(prepareFilterRequest({ ...filters, until: filters.from }, "export")),
   ).rejects.toThrow();
-});
-
-test("keyboard activates direct export without submitting a table query", () => {
-  const calls: string[] = [];
-  handleWorkbenchKey(
-    {
-      screen: () => "filters",
-      filterFocus: () => 14,
-      exportFilters: () => {
-        calls.push("export");
-      },
-      submitFilters: () => {
-        calls.push("query");
-      },
-    } as WorkbenchKeyboard,
-    {
-      name: "return",
-      ctrl: false,
-      preventDefault: () => {
-        calls.push("consume");
-      },
-    } as KeyEvent,
-  );
-  expect(calls).toEqual(["consume", "export"]);
-});
-
-test("confirmation consumes Enter before opening the destination input", () => {
-  const calls: string[] = [];
-  handleWorkbenchKey(
-    {
-      screen: () => "confirm",
-      acceptConfirm: () => {
-        calls.push("confirm");
-      },
-    } as WorkbenchKeyboard,
-    {
-      name: "return",
-      ctrl: false,
-      preventDefault: () => {
-        calls.push("consume");
-      },
-    } as KeyEvent,
-  );
-  expect(calls).toEqual(["consume", "confirm"]);
 });

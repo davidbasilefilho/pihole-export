@@ -7,7 +7,7 @@ A responsive keyboard-and-mouse terminal workbench for querying and exporting co
 ## Features
 
 - Authenticates on every launch with an admin/application password, TOTP, an existing session ID, or Pi-hole's no-password mode.
-- Uses only Pi-hole v6 `/api/auth`, `/api/queries/suggestions`, and `/api/queries` HTTP endpoints.
+- Uses only the Pi-hole v6 HTTP API: sign-in, suggestions, queries and, when you confirm it, adding a domain to the deny or allow list.
 - Combines date/time, on-disk, domain, client IP/name, upstream, type, status, reply, and DNSSEC filters.
 - Supports manual values and Pi-hole suggestions; `*` wildcards pass through to Pi-hole.
 - Converts human local times in an explicit IANA timezone to exact Unix timestamps. Pi-hole's `from` boundary is inclusive and `until` is exclusive.
@@ -42,15 +42,11 @@ set `TMPDIR` to a suitable private location if the default is mounted `noexec`.
 Abrupt termination can leave temporary files. The compiled TUI always uses its own
 embedded backend, ignoring source-mode backend overrides.
 
-CI runs each downloaded-style file in a clean directory, exports one synthetic row
-through headless TUI in all four formats, and starts GUI for a graphical snapshot
-and a native-window smoke. This is not a full GUI export interaction test.
-
 ## Requirements
 
 - Pi-hole v6 with HTTP API access
 - [mise](https://mise.jdx.dev/) for the pinned Bun, Rust (rustfmt, Clippy, rust-analyzer) and hk tools; no system-wide tool installation is needed.
-- A C linker for bundled SQLite. Desktop builds additionally need the native libraries described in [the migration notes](docs/rust-migration.md).
+- A C linker for bundled SQLite. Desktop builds on Linux need more, listed in [the architecture notes](docs/architecture.md#dependencies).
 - A true-color terminal
 
 ## Run
@@ -58,35 +54,22 @@ and a native-window smoke. This is not a full GUI export interaction test.
 ```sh
 mise install
 bun install --frozen-lockfile
-mise run hooks
+mise run hooks   # format, lint and type checks before each commit
 mise run dev
 ```
 
 Enter an IP/domain such as `10.200.0.242`, or a full URL such as `https://pi.hole`. Use HTTPS whenever the terminal is not on the trusted Pi-hole network.
 
-## Rust core and native desktop
-
-`pihole-core` owns HTTP authentication, query decoding, timestamp conversion, pagination,
-cancellation and all four file writers. The existing Bun CLI/TUI calls the sibling
-`pihole-backend` process through stdin/stdout; secrets are never command arguments.
-Compiled TUI executables embed their matching backend. In source mode only,
-`PIHOLE_BACKEND_PATH` can select an explicit backend path.
-
-The native Rune app links the same crate directly:
+## Desktop app
 
 ```sh
 mise run desktop
 ```
 
-It provides all query filters, password/TOTP/session/no-auth modes, a 100-row paginated
-preview, the available-history timestamps reported by the API, direct export in all
-four formats, range validation and cancellation. Its destination is a
-path on the machine running the app; `--output` likewise selects a local destination
-for the CLI/TUI. For long or annual exports, use the isolated offline CLI workflow
-below, not the production DNS host. Desktop credentials remain only in process
-memory and are not saved; each job logs out only sessions it created.
-
-See [architecture, dependency migrations and validation](docs/rust-migration.md).
+It offers the same filters, sign-in methods and formats, with a preview of 100 rows per
+page. It writes to a path on the machine that runs it, keeps credentials only in memory
+and closes only the sessions it opened. See [the architecture](docs/architecture.md) for
+how the parts fit together.
 
 ## Controls
 
@@ -156,84 +139,55 @@ supported schemas, formats, memory bounds and limitations.
 
 ## Short API exports
 
-For a short API request from a separate client machine, use the supported Pi-hole
-HTTP API and write to that client's local disk. This still places query load on
-Pi-hole; running the client elsewhere does not make the server-side scan safe.
-The **48-hour ceiling is temporary containment, not a safety guarantee**, even for
-shorter or filtered requests. It is not the annual-export solution. Do not run long
-jobs on production DNS or retry the reported months-long API workload.
+Run the exporter on a separate client machine and write to its local disk. The request
+still loads the Pi-hole itself, and filters do not prove that a scan is cheap.
 
-For example (adjust the host, dates and existing destination directory):
+**Ranges above 48 hours are refused, with or without filters, and nothing is sent.** This
+is a precaution after a reported DNS outage whose cause is not established; it does not
+make shorter ranges safe. Do not retry a months-long request. Queries are never repeated
+automatically. Only retained history can be exported.
 
-```sh
-pihole-export --headless --host pi.hole --auth password \
-  --from '2026-08-01 00:00:00' --until '2026-08-02 00:00:00' \
-  --timezone UTC --disk --format jsonl --output /srv/exports/queries.jsonl
-```
+In the TUI, **EXPORT TO FILE** on the filters screen streams the matching rows straight to
+a file. **FETCH QUERIES** loads them for analysis first; exporting from that table asks
+Pi-hole again for all matching rows, whatever the local search and sort.
 
-Supply `PIHOLE_PASSWORD` in the process environment. This uses the supported API;
-it does not open the FTL database. The destination directory must already exist
-and be writable on the client machine. Relative paths are resolved from the
-exporter's working directory.
-
-In the TUI, choose **EXPORT TO FILE** directly on the filters screen, confirm a
-range validation, then select the format and destination. This streams
-the matching pages without fetching the full result table first. **FETCH QUERIES**
-still loads the complete result table for interactive analysis. Exporting from
-that table re-queries all matching rows, independent of local search and sort.
-
-Intervals longer than 48 hours are temporarily blocked in the shared core, including filtered requests and `--allow-heavy`. No API query is sent for those ranges. A reported DNS outage is under investigation; causality is not established, and sequential pagination alone does not bound FTL CPU or DNS latency. The 48-hour ceiling is precautionary, not a proven safe workload. No long-export or DNS-availability guarantee is made. Time-window optimization remains disabled until equivalence and server-load benchmarks on isolated FTL demonstrate a benefit. Only retained history can be exported.
-
-Exports stage data in a separate `.partial` file in the destination directory and publish it by rename only after successful finalization. Failure preserves an existing completed destination.
-
-## Historical-query safety
-
-Ranges above 48 hours are blocked before query execution, even with client/domain filters or `--allow-heavy`. Filters do not prove that a scan is cheap. The cap is precautionary and does not establish safe load for shorter ranges; do not retry the reported months-long workload. Query requests have no automatic retries or prefetch. Isolated FTL CPU/DNS latency measurements are still required before enabling longer ranges.
+The destination directory must exist. Rows go to a hidden `.partial` file beside the
+destination, which replaces it only when the export is complete. After a failure or a
+cancellation the earlier file is unchanged and the partial file stays for inspection.
 
 ## Checks
 
 ```sh
-mise run test
-mise run compile
-mise run check
+mise run check          # format, lint and types: run before a push
+bun test test/<file>    # the tests of what you changed
+mise run test           # every test; CI runs it on Linux, macOS and Windows
 ```
 
-The suite covers authentication success/failure, runtime schemas, every filter and combinations, timezone/DST conversion, inclusive/exclusive boundaries, 10,005-row pagination, complete export counts, CSV escaping, the heavy-query guard, typed failures/cancellation, and OpenTUI startup rendering.
+`bun test` needs the backend: build it once with `cargo build -p pihole-backend --locked`.
+After `mise run compile`, `test/pty_export.py` drives the compiled app in a real terminal
+(Linux and macOS, with `pip install pexpect==4.9.0 pyte==0.8.2`). Tests use loopback
+fixtures and never contact a Pi-hole.
 
-### Interactive PTY regression
-
-After `mise run compile`, exercise the compiled TUI through a real pseudo-terminal:
-
-```sh
-python3 -m venv /tmp/pihole-export-pty-venv
-/tmp/pihole-export-pty-venv/bin/pip install pexpect==4.9.0 pyte==0.8.2
-/tmp/pihole-export-pty-venv/bin/python test/pty_export.py
-```
-
-This Linux/macOS smoke test uses its own loopback HTTP fixture and a one-day synthetic interval. It checks direct export without a preliminary query, password paste, alternate destination, successful/zero-row export, cancellation, first-response timeout, disconnect before and after a 10,000-row page, visible errors and persistent sanitized logs. Existing output is preserved on failure, with partial data separately named. No real Pi-hole is contacted. The optional first argument is the compiled exporter path.
+Name a branch `release/<version>/<type>/<change>` by the release it ships in, for example
+`release/0.3.0/fix/login`, and open its pull request against `main`.
 
 ## Security
 
 Passwords, TOTP values, and session IDs are never written to configuration, logs, or exports. Network failures deliberately omit request details so credentials cannot leak through error rendering. CSV files can contain sensitive DNS history; protect their destination and delete them when no longer needed.
 
-## Upstream compatibility
+### Local diagnostics
 
-Pi-hole serves version-matched API documentation at `http://pi.hole/api/docs`. This project follows the current Pi-hole FTL OpenAPI/source behavior and decodes query/auth payloads in Rust with Serde; UI forms and presets use Effect Schema. OpenTUI and Solid are pinned to their required compatible versions; update them together.
+The export dialog and the desktop show the folder of the local logs:
+
+- Linux: `$XDG_STATE_HOME/pihole-export/logs`, by default `~/.local/state/pihole-export/logs`
+- macOS: `~/Library/Logs/pihole-export/logs`
+- Windows: `%LOCALAPPDATA%\pihole-export\logs`
+
+The last 32 operations are kept. Each records the time, version, format, durations, page
+and row counts and an outcome from a fixed list: never credentials, addresses, filters,
+DNS records, paths or server messages. `zero_results` is a completed export with no rows.
+A start without an end means the process stopped first. There is no telemetry.
 
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
-
-### Local diagnostics
-
-TUI, GUI and headless CLI share bounded local diagnostics in the Rust core. The export dialog and desktop show the directory:
-
-- Linux: `$XDG_STATE_HOME/pihole-export/logs`, default `~/.local/state/pihole-export/logs`.
-- macOS: `~/Library/Logs/pihole-export/logs`.
-- Windows: `%LOCALAPPDATA%\pihole-export\logs`.
-
-At most 32 operation files are retained (two small JSON records each, normally well under 128 KiB total). Each contains UTC time, application version, local operation ID, operation/format, total duration, HTTP wait/body time and JSON decode time separately, combined page time, writer/finalization time, completed page/row counts and an allowlisted outcome/cause. A started record without completion means the process ended before it could report completion; it does not establish why. Concurrent processes can transiently exceed the retention count. There is no telemetry or extra server request. Logging failures never fail the export and never write to CLI stdout.
-
-No credentials, session IDs, tokens, URLs, hosts, IPs, filters, DNS records or output paths are logged. Server error text is never copied into diagnostics. `zero_results` is a successfully completed empty export; `error` or `cancelled` can leave a separately named `.partial` file (including a CSV with only its header). A header-only file alone does not distinguish those cases. Historical executions cannot be reconstructed from these logs.
-
-Exports now write a uniquely named hidden `.partial` file beside the destination. Only a successfully flushed, synchronized and closed file is renamed to the requested output. Failure/cancellation preserves the previous destination, if any; partial files are never presented under the completed output name. They are retained for explicit inspection/removal and are not resumed automatically. Query transport failures are not automatically retried, including loss of connection after a completed page.

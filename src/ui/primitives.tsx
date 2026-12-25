@@ -143,7 +143,7 @@ export function Segmented<T extends string>(props: {
               flexGrow={1}
               alignItems="center"
               justifyContent="center"
-              backgroundColor={props.value === value ? theme.blueDark : theme.bgStripe}
+              backgroundColor={props.value === value ? theme.selection : theme.bgStripe}
               onMouseDown={() => {
                 props.onFocus();
                 props.onSelect(value);
@@ -163,7 +163,7 @@ export function Section(props: { readonly title: string; readonly children: JSX.
   return (
     <box flexDirection="column" gap={1}>
       <box height={1} paddingLeft={1} backgroundColor={theme.bgHighlight}>
-        <text fg={theme.purple}>{props.title}</text>
+        <text fg={theme.magenta}>{props.title}</text>
       </box>
       {props.children}
     </box>

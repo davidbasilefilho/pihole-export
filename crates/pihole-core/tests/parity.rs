@@ -5,7 +5,7 @@ fn row() -> Query {
     serde_json::from_value(json!({"id":42,"time":1788220800.125,"type":"A","domain":"a,\"é\"\n.example","cname":null,"status":"FORWARDED","client":{"ip":"192.0.2.1","name":null},"dnssec":null,"reply":{"type":"IP","time":1.25},"list_id":123,"upstream":null,"ede":{"code":0,"text":null}})).unwrap()
 }
 #[test]
-fn temporal_boundaries_and_heavy_guard() {
+fn temporal_boundaries_and_range_limit() {
     assert_eq!(
         local_time("01/09/2026 00:00:00", "UTC").unwrap(),
         1788220800.0
@@ -26,11 +26,10 @@ fn temporal_boundaries_and_heavy_guard() {
     assert!(local_time("2026-09-01 00:00:00", "invalid").is_err());
     let mut spec: Spec =
         serde_json::from_value(json!({"from":1,"until":172801,"disk":true})).unwrap();
-    assert!(!spec.heavy());
+    assert!(spec.validate().is_ok());
     spec.until += 1.0;
-    assert!(spec.heavy());
     spec.domain = "example.*".into();
-    assert!(!spec.heavy());
+    assert!(spec.validate().is_err(), "a filter must not lift the limit");
     spec.until = spec.from;
     assert!(spec.validate().is_err());
 }
@@ -139,4 +138,15 @@ fn date_only_uses_local_midnight_and_rejects_invalid_or_missing_midnight() {
         assert!(local_time(date, "UTC").is_err());
     }
     assert!(local_time("2011-12-30", "Pacific/Apia").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_export_never_replaces_a_special_file() {
+    use std::os::unix::fs::FileTypeExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    assert!(Exporter::new(path.to_str().unwrap(), "csv").is_err());
+    assert!(std::fs::metadata(&path).unwrap().file_type().is_socket());
 }

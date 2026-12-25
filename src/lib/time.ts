@@ -1,5 +1,3 @@
-import { backend } from "./backend";
-
 const takeDigits = (value: string) => value.replace(/\D/g, "").slice(0, 14);
 
 export const formatLocalDateTimeInput = (value: string, previousValue = "") => {
@@ -25,9 +23,6 @@ export const formatLocalDateTimeInput = (value: string, previousValue = "") => {
   if (second.length > 0) formatted += `:${second}`;
   return formatted;
 };
-
-export const localToEpochSeconds = (input: string, timezone: string) =>
-  backend<number>({ op: "time", input, timezone });
 
 export const defaultRange = (
   timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",

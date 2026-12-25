@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 
-import { authenticate, logout } from "./api";
+import { authenticate, closeSession } from "./api";
 import { exportNative } from "./backend";
 import {
   AuthMethod,
@@ -144,11 +144,7 @@ export const runHeadless = (
     return yield* Effect.acquireUseRelease(
       authenticate(url, options.connection),
       (connection) => exportNative(connection, spec, options.output, options.format),
-      (connection) =>
-        Effect.suspend(() => logout(connection)).pipe(
-          Effect.catch(() => Effect.void),
-          Effect.asVoid,
-        ),
+      closeSession,
     );
   });
 

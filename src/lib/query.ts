@@ -22,11 +22,20 @@ export const baseUrl = (form: ConnectionForm) =>
     try: () => {
       const raw = form.host.includes("://") ? form.host : `${form.scheme}://${form.host}`;
       const url = new URL(raw);
-      if (form.port.trim() !== "") url.port = form.port.trim();
-      url.pathname = url.pathname.replace(/\/(?:api|admin)\/?$/, "").replace(/\/$/, "");
+      const port = form.port.trim();
+      // Assigning an invalid port to a URL is silently ignored.
+      if (port !== "" && !(/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65_535))
+        throw new Error("Invalid port");
+      if (port !== "") url.port = port;
+      url.search = "";
+      url.hash = "";
+      url.pathname = url.pathname.replace(/\/(?:api|admin)(?:\/.*)?$/, "").replace(/\/$/, "");
       return url.toString().replace(/\/$/, "");
     },
-    catch: () => new ValidationError({ message: "Enter a valid Pi-hole IP, domain, or URL" }),
+    catch: () =>
+      new ValidationError({
+        message: "Enter a valid Pi-hole IP, domain, or URL, and a port from 1 to 65535",
+      }),
   });
 
 export const toQuerySpec = (form: FilterForm) =>
@@ -47,30 +56,6 @@ const textFilters = [
 
 export const needsHeavyQueryConfirmation = (spec: QuerySpec) =>
   spec.until - spec.from > 48 * 60 * 60 && textFilters.every((key) => spec[key].trim() === "");
-
-export const serializeQuery = (spec: QuerySpec, start = 0, cursor?: number, length = 10_000) => {
-  const params = new URLSearchParams({
-    from: String(spec.from),
-    until: String(spec.until),
-    disk: String(spec.disk),
-    length: String(length),
-    start: String(start),
-  });
-  const apiNames = {
-    domain: "domain",
-    clientIp: "client_ip",
-    clientName: "client_name",
-    upstream: "upstream",
-    type: "type",
-    status: "status",
-    reply: "reply",
-    dnssec: "dnssec",
-  } as const;
-  for (const key of textFilters)
-    if (spec[key].trim() !== "") params.set(apiNames[key], spec[key].trim());
-  if (cursor !== undefined) params.set("cursor", String(cursor));
-  return params;
-};
 
 export const defaultFilename = (spec: QuerySpec, extension = "csv") => {
   const iso = (seconds: number) => new Date(seconds * 1000).toISOString().replace(/[:.]/g, "-");

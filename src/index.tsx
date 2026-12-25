@@ -10,25 +10,29 @@ import { runtime } from "./lib/runtime";
 
 const args = process.argv.slice(2);
 
-if (args.includes("--offline")) {
+const runCommand = <A,>(name: string, usage: string, run: (signal: AbortSignal) => Promise<A>) => {
+  // Interrupting, rather than dying, closes the session this command opened.
   const controller = new AbortController();
-  const cancel = () => controller.abort();
-  process.once("SIGINT", cancel);
-  process.once("SIGTERM", cancel);
-  Effect.runPromise(runOffline(args), { signal: controller.signal })
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.once(signal, () => controller.abort());
+  run(controller.signal)
     .then((result) => process.stdout.write(`${JSON.stringify(result)}\n`))
     .catch((error) => {
-      process.stderr.write(`pihole-export offline: ${String(error)}\n`);
+      process.stderr.write(
+        controller.signal.aborted ? `${name}: Cancelled\n` : `${name}: ${String(error)}\n${usage}`,
+      );
       process.exitCode = 1;
     });
+};
+
+if (args.includes("--offline")) {
+  runCommand("pihole-export offline", "", (signal) =>
+    Effect.runPromise(runOffline(args), { signal }),
+  );
 } else if (isHeadlessInvocation(args)) {
-  runtime
-    .runPromise(runHeadless(args))
-    .then((result) => process.stdout.write(`${JSON.stringify(result)}\n`))
-    .catch((error) => {
-      process.stderr.write(`pihole-export: ${String(error)}\n\n${headlessUsage}\n`);
-      process.exitCode = 1;
-    });
+  runCommand("pihole-export", `\n${headlessUsage}\n`, (signal) =>
+    runtime.runPromise(runHeadless(args), { signal }),
+  );
 } else {
   Effect.runFork(
     Effect.tryPromise({

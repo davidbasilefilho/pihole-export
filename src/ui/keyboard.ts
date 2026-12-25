@@ -49,6 +49,8 @@ export const handleWorkbenchKey = (actions: WorkbenchKeyboard, key: KeyEvent) =>
   const current = actions.screen();
   if (current === "offline") return;
   if (key.ctrl && key.name === "c") return actions.quit();
+  if (actions.busy() && key.name === "escape" && (current === "connect" || current === "filters"))
+    return actions.stopWork();
   if (current === "connect") {
     if (
       (key.ctrl && key.name === "o") ||
@@ -90,25 +92,22 @@ export const handleWorkbenchKey = (actions: WorkbenchKeyboard, key: KeyEvent) =>
     }
     return;
   }
+  // The next screen may open with a focused input, which would receive this same key:
+  // a shortcut letter would be typed into it and Enter would submit it.
+  if (current === "results" || key.name === "return") key.preventDefault();
   if (current === "results") {
     if (actions.busy() && key.name === "escape") return actions.stopWork();
-    if (key.name === "tab") {
-      key.preventDefault();
-      actions.moveResultFocus(key.shift ? -1 : 1);
-    } else if (key.name === "down" || key.name === "j") actions.moveSelection(1);
+    if (key.name === "tab") actions.moveResultFocus(key.shift ? -1 : 1);
+    else if (key.name === "down" || key.name === "j") actions.moveSelection(1);
     else if (key.name === "up" || key.name === "k") actions.moveSelection(-1);
     else if (key.name === "return") actions.activateResult();
     else if (key.name === "/") actions.resultAction(0);
     else if (key.name === "s") actions.resultAction(1);
     else if (key.name === "a") actions.resultAction(2);
     else if (key.name === "x") actions.resultAction(3);
-    else if (key.ctrl && key.name === "b") {
-      key.preventDefault();
-      actions.resultAction(4);
-    } else if (key.name === "e") {
-      key.preventDefault();
-      actions.resultAction(5);
-    } else if (key.name === "p") actions.resultAction(6);
+    else if (key.ctrl && key.name === "b") actions.resultAction(4);
+    else if (key.name === "e") actions.resultAction(5);
+    else if (key.name === "p") actions.resultAction(6);
     else if (key.name === "f" || key.name === "escape") actions.resultAction(7);
     else if (key.name === "?") actions.resultAction(8);
     else if (key.name === "r") actions.rerun();
@@ -125,10 +124,8 @@ export const handleWorkbenchKey = (actions: WorkbenchKeyboard, key: KeyEvent) =>
   }
   if (current === "confirm") {
     if (key.name === "tab") actions.moveDialogFocus(key.shift ? -1 : 1, 2);
-    else if (key.name === "return") {
-      key.preventDefault();
-      actions.acceptConfirm();
-    } else if (key.name === "escape" || key.name === "n") actions.showFilters();
+    else if (key.name === "return") actions.acceptConfirm();
+    else if (key.name === "escape" || key.name === "n") actions.showFilters();
     return;
   }
   if (current === "domain-confirm") {

@@ -88,10 +88,11 @@ impl Exporter {
     fn with_statistics(path: &str, format: &str, statistics: bool) -> Result<Self> {
         let fail = |e: Box<dyn std::error::Error>| Error::write(path, e);
         let destination = std::path::Path::new(path);
-        if destination.is_dir() {
+        // Publishing renames over the destination, which would destroy a device or a socket.
+        if std::fs::metadata(destination).is_ok_and(|existing| !existing.is_file()) {
             return Err(Error::new(
                 "WriteError",
-                "Output destination is a directory",
+                "Output destination exists and is not a regular file",
             ));
         }
         let filename = destination

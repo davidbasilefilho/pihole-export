@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import { For, onCleanup } from "solid-js";
+import type { ScrollBoxRenderable } from "@opentui/core";
+import { createEffect, For, onCleanup } from "solid-js";
 
 import type { DomainMutationAction } from "../lib/api";
 import { logsDirectory } from "../lib/diagnostics";
@@ -87,9 +88,15 @@ export function SuggestionDialog(props: {
   readonly onMove: (delta: number) => void;
   readonly onCancel: () => void;
 }) {
+  let scroll: ScrollBoxRenderable | undefined;
+  createEffect(() => {
+    const selected = props.selected;
+    scroll?.scrollTo(Math.max(0, selected - 8));
+  });
   return (
     <Modal title={`PI-HOLE SUGGESTIONS · ${props.title}`}>
       <scrollbox
+        ref={(value) => (scroll = value)}
         flexGrow={1}
         maxHeight={18}
         scrollY
@@ -98,7 +105,7 @@ export function SuggestionDialog(props: {
           {(item, index) => (
             <box
               height={1}
-              backgroundColor={index() === props.selected ? theme.blueDark : "transparent"}
+              backgroundColor={index() === props.selected ? theme.selection : "transparent"}
               onMouseDown={() => {
                 props.onFocus(0);
                 if (index() === props.selected) props.onApply();
@@ -320,6 +327,7 @@ export function ExportDialog(props: {
 export function PresetDialog(props: {
   readonly presets: ReadonlyArray<QueryPreset>;
   readonly name: string;
+  readonly message: string;
   readonly focus: number;
   readonly onFocus: (index: number) => void;
   readonly onName: (value: string) => void;
@@ -328,6 +336,11 @@ export function PresetDialog(props: {
   readonly onDelete: (index: number) => void;
   readonly onCancel: () => void;
 }) {
+  let scroll: ScrollBoxRenderable | undefined;
+  createEffect(() => {
+    const preset = Math.floor((props.focus - 3) / 2);
+    scroll?.scrollTo(Math.max(0, preset - 6));
+  });
   return (
     <Modal title="NON-SECRET QUERY PRESETS">
       <Field
@@ -354,7 +367,8 @@ export function PresetDialog(props: {
           onPress={props.onCancel}
         />
       </box>
-      <scrollbox flexGrow={1} maxHeight={14} scrollY>
+      <text fg={theme.fg}>{props.message}</text>
+      <scrollbox ref={(value) => (scroll = value)} flexGrow={1} maxHeight={14} scrollY>
         <For each={props.presets}>
           {(preset, index) => (
             <box flexDirection="row" height={1} gap={1}>
@@ -382,7 +396,7 @@ export function PresetDialog(props: {
 
 export function HelpDialog(props: { readonly onClose: () => void }) {
   return (
-    <Modal title="HELP" color={theme.purple} width="80%">
+    <Modal title="HELP" color={theme.magenta} width="80%">
       <scrollbox maxHeight={18} scrollY>
         <box flexDirection="column">
           <text>

@@ -111,7 +111,7 @@ export function ResultsScreen(props: {
                 paddingLeft={1}
                 backgroundColor={
                   index === props.selected
-                    ? theme.blueDark
+                    ? theme.selection
                     : index % 2 === 0
                       ? theme.bg
                       : theme.bgStripe

@@ -8,10 +8,10 @@ import { analyzeQueries, isBlockedQuery } from "./lib/analytics";
 import {
   authenticate,
   type AuthenticatedConnection,
+  closeSession,
   type DomainMutationAction,
   fetchAllQueries,
   fetchSuggestions,
-  logout,
   mutateDomain,
 } from "./lib/api";
 import { exportNative, type ExportProgress } from "./lib/backend";
@@ -97,6 +97,9 @@ const sortOrder: ReadonlyArray<ResultSort> = [
   "client",
   "status",
 ];
+
+// Entering a date field clears it, so a filter form with dates to keep opens past them.
+const firstTextFilter = 3;
 
 export function App() {
   const renderer = useRenderer();
@@ -203,7 +206,10 @@ export function App() {
         const form = yield* parsed;
         const url = yield* baseUrl(form);
         const authenticated = yield* authenticate(url, form);
-        const available = yield* fetchSuggestions(authenticated);
+        // Until the login completes nothing else knows this session, so close it here.
+        const available = yield* fetchSuggestions(authenticated).pipe(
+          Effect.onError(() => closeSession(authenticated)),
+        );
         return { authenticated, available };
       }),
       ({ authenticated, available }) => {
@@ -223,6 +229,8 @@ export function App() {
     if (active === null) return;
     setScreen("results");
     setSelected(0);
+    // Rows of another query must not pass for this one's if it fails or is cancelled.
+    if (spec !== activeSpec()) setRows([]);
     setActiveSpec(spec);
     runEffect(fetchAllQueries(active, spec), (result) => {
       setRows(result);
@@ -255,6 +263,7 @@ export function App() {
   const openExportForSpec = (spec: QuerySpec, origin: "filters" | "results") => {
     setExportSpec(spec);
     setExportReturnScreen(origin);
+    setMessage("");
     setExportPath(defaultFilename(spec, exportFormat()));
     setDialogFocus(1);
     setScreen("export");
@@ -328,21 +337,30 @@ export function App() {
     });
   };
 
+  // Focus first: the screen opens on the current focus, and a date field there clears itself.
+  const editFilters = (focus: number) => {
+    setFilterFocus(focus);
+    setScreen("filters");
+  };
+
   const applyPreset = (index: number) => {
     const preset = presets()[index];
     if (preset === undefined) return;
     setFilters({ ...preset.filters });
-    setScreen("filters");
-    setFilterFocus(0);
+    editFilters(firstTextFilter);
     setMessage(`Loaded preset “${preset.name}”`);
   };
 
   const refine = (field: RefinableField) => {
     const row = screen() === "inspect" ? inspectTarget() : selectedRow();
     if (row === undefined || row === null) return;
-    setFilters({ ...refineFiltersFromQuery(filters, row, field) });
-    setScreen("filters");
-    setFilterFocus(
+    const refined = refineFiltersFromQuery(filters, row, field);
+    if (refined[field] === "") {
+      setScreen("results");
+      return setMessage(`The selected query has no ${field} to filter by`);
+    }
+    setFilters({ ...refined });
+    editFilters(
       field === "domain"
         ? 3
         : field === "clientIp"
@@ -362,15 +380,7 @@ export function App() {
     cancel?.();
     const active = connection();
     const done = Effect.sync(() => renderer.destroy());
-    runtime.runFork(
-      active === null
-        ? done
-        : logout(active).pipe(
-            Effect.timeout("1 second"),
-            Effect.catch(() => Effect.void),
-            Effect.andThen(done),
-          ),
-    );
+    runtime.runFork(active === null ? done : closeSession(active).pipe(Effect.andThen(done)));
   };
 
   const selectAuth = (method: AuthMethod) => {
@@ -457,7 +467,10 @@ export function App() {
   const cycleSort = () => setSort((current) => moveCyclic(sortOrder, current, 1));
 
   const runResultAction = (index: number) => {
-    switch (resultActions[index]) {
+    const action = resultActions[index];
+    // These would silently cancel the query that is still loading.
+    if (busy() && (action === "BLOCK" || action === "EXPORT" || action === "PRESETS")) return;
+    switch (action) {
       case "SEARCH":
         setSearchDraft(search());
         setDialogFocus(0);
@@ -484,8 +497,7 @@ export function App() {
         openPresets();
         break;
       case "FILTERS":
-        setScreen("filters");
-        setFilterFocus(0);
+        editFilters(firstTextFilter);
         break;
       case "HELP":
         setReturnScreen("results");
@@ -601,7 +613,7 @@ export function App() {
   return (
     <box width="100%" height="100%" flexDirection="column" backgroundColor={theme.bg}>
       <box height={1} backgroundColor={theme.bgHighlight} paddingLeft={1}>
-        <text fg={theme.purple}>
+        <text fg={theme.magenta}>
           <b>PI-HOLE EXPORT</b> · QUERY WORKBENCH
         </text>
       </box>
@@ -821,6 +833,7 @@ export function App() {
       <Show when={screen() === "presets"} fallback={<box />}>
         <PresetDialog
           presets={presets()}
+          message={message()}
           name={presetName()}
           focus={dialogFocus()}
           onFocus={setDialogFocus}
